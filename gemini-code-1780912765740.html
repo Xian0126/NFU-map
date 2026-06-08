@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>國立虎尾科技大學 - 智慧校園核心導航系統</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        #map { height: 740px; width: 100%; border-radius: 24px; z-index: 1; }
+        
+        /* 自身定位藍點呼吸燈閃爍效果 */
+        .user-location-pulse {
+            background: #2563eb;
+            border-radius: 50%;
+            box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.7);
+            animation: pulse 1.8s infinite;
+            border: 2px solid white;
+        }
+        @keyframes pulse {
+            0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.7); }
+            70% { transform: scale(1); box-shadow: 0 0 0 10px rgba(37, 99, 235, 0); }
+            100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
+        }
+        
+        /* 隱藏樓層列表滾動條 */
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+</head>
+<body class="bg-slate-50 font-sans text-slate-800 antialiased">
+
+    <div class="container mx-auto p-4 max-w-[1600px]">
+        <header class="bg-gradient-to-r from-slate-900 to-slate-800 text-white p-6 rounded-2xl shadow-lg mb-4 flex flex-col md:flex-row justify-between items-start md:items-center border border-slate-700/50">
+            <div>
+                <h1 class="text-2xl font-bold tracking-wide text-blue-400 flex items-center gap-2">
+                    🏛️ 國立虎尾科技大學 NFU
+                </h1>
+                <p class="text-slate-400 text-xs mt-1">智慧校園導航系統</p>
+            </div>
+            <div class="mt-3 md:mt-0 bg-slate-950/60 px-4 py-2 rounded-xl border border-slate-700 flex items-center gap-2 text-sm font-mono tracking-widest text-emerald-400 shadow-inner">
+                <span id="liveClock">📅 讀取時間中...</span>
+            </div>
+        </header>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            
+            <div class="bg-white p-6 rounded-3xl shadow-md lg:col-span-4 flex flex-col gap-5 border border-slate-100">
+                <div>
+                    <label class="block text-xs font-bold text-slate-400 mb-2 uppercase tracking-wider">🔍 輸入目的地（教室、老師、系辦或院辦）</label>
+                    <input type="text" id="roomInput" placeholder="例如: CMA0901, 羅亦斯 或是 飛機工程系" 
+                           class="w-full p-4 border-2 border-slate-200 rounded-xl text-slate-900 font-extrabold text-lg focus:border-blue-500 focus:outline-none transition shadow-inner"
+                           value="CMA0901">
+                    <p class="text-[11px] text-slate-400 mt-2">💡 支援標準格式（如 BGC0401）與關鍵字模糊搜尋（如 電資學院、資工、老師姓名）</p>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-400 mb-2 uppercase tracking-wider">🚗 選擇交通工具 (自動匹配最佳配對車位)</label>
+                    <div class="grid grid-cols-2 gap-3">
+                        <button id="btnAuto" onclick="selectVehicle('汽車')" class="py-3.5 px-4 rounded-xl border-2 border-blue-600 bg-blue-50/70 font-extrabold text-base text-blue-900 transition cursor-pointer shadow-sm">
+                            🚗 汽車開車
+                        </button>
+                        <button id="btnMoto" onclick="selectVehicle('機車')" class="py-3.5 px-4 rounded-xl border border-slate-200 bg-white font-bold text-base text-slate-500 transition cursor-pointer shadow-sm hover:border-slate-300">
+                            🏍️ 機車騎車
+                        </button>
+                    </div>
+                </div>
+
+                <button onclick="navigate()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold text-lg py-4 px-4 rounded-xl transition duration-200 shadow-lg shadow-blue-500/20 cursor-pointer active:scale-[0.99]">
+                    開始精準跨區導航
+                </button>
+
+                <div id="resultCard" class="p-6 bg-slate-900/95 text-slate-100 rounded-2xl shadow-2xl border border-slate-800 hidden flex flex-col gap-4">
+                    
+                    <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                        <h3 class="text-amber-400 font-extrabold text-sm uppercase tracking-wider flex items-center gap-2">
+                            🎯 智慧導航與室內分析報告
+                        </h3>
+                        <span id="badgeCampus" class="bg-blue-500/10 text-blue-300 text-xs font-bold px-3 py-1 rounded-md border border-blue-500/20">--</span>
+                    </div>
+
+                    <div class="space-y-4">
+                        <div>
+                            <p class="text-slate-500 text-xs font-bold uppercase tracking-wide mb-1">📍 最終目標建築</p>
+                            <p id="resTarget" class="text-white text-base font-extrabold bg-slate-950/40 px-4 py-3 rounded-xl border border-slate-800 shadow-sm leading-relaxed">--</p>
+                        </div>
+
+                        <div>
+                            <p class="text-slate-500 text-xs font-bold uppercase tracking-wide mb-1">🏢 立體樓層精密探索 (點擊切換檢視空間)</p>
+                            <div class="bg-slate-950/40 p-3 rounded-xl border border-slate-800 flex flex-col gap-3">
+                                <div id="floorTabContainer" class="flex flex-wrap gap-1.5 border-b border-slate-800/60 pb-2"></div>
+                                <div class="text-xs font-bold text-slate-400">
+                                    🔍 當前檢視樓層：<span id="txtCurrentFloor" class="text-blue-400 font-mono text-sm">--</span>
+                                </div>
+                                <div id="resFloorRooms" class="flex flex-col gap-2 max-h-[220px] overflow-y-auto pr-1 no-scrollbar"></div>
+                            </div>
+                        </div>
+
+                        <div>
+                            <p class="text-slate-500 text-xs font-bold uppercase tracking-wide mb-1">🅿️ 最短配對車場分析</p>
+                            <div class="bg-slate-950/40 px-4 py-3.5 rounded-xl border border-slate-800 shadow-sm">
+                                <p id="resParking" class="text-emerald-400 text-sm font-extrabold">--</p>
+                                <p id="resParkingDesc" class="text-slate-400 text-xs mt-1.5 font-medium leading-relaxed">--</p>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-3 pt-1">
+                            <div class="bg-slate-950/60 p-3.5 rounded-xl border border-slate-800 text-center shadow-sm">
+                                <p class="text-xs text-slate-400 font-medium">估算直線距離</p>
+                                <p id="resDistance" class="text-xl font-black text-amber-300 mt-1">--</p>
+                            </div>
+                            <div class="bg-slate-950/60 p-3.5 rounded-xl border border-slate-800 text-center shadow-sm">
+                                <p class="text-xs text-slate-400 font-medium">預估步行時間</p>
+                                <p id="resTime" class="text-xl font-black text-amber-300 mt-1">--</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="lg:col-span-8 bg-white p-2 rounded-3xl shadow-md border border-slate-100 relative">
+                <button onclick="locateUser()" class="absolute top-4 right-4 bg-white hover:bg-slate-50 text-slate-800 font-bold text-sm py-2.5 px-4 rounded-xl shadow-lg border border-slate-200/80 transition active:scale-[0.99] z-[999] flex items-center gap-2 cursor-pointer">
+                    📍 定位我的位置
+                </button>
+                <div id="map"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // === 實時時間系統 ===
+        function updateClock() {
+            const now = new Date();
+            const yyyy = now.getFullYear();
+            const mm = String(now.getMonth() + 1).padStart(2, '0');
+            const dd = String(now.getDate()).padStart(2, '0');
+            const hh = String(now.getHours()).padStart(2, '0');
+            const min = String(now.getMinutes()).padStart(2, '0');
+            const ss = String(now.getSeconds()).padStart(2, '0');
+            document.getElementById('liveClock').innerHTML = `📅 ${yyyy}-${mm}-${dd} ⏰ ${hh}:${min}:${ss}`;
+        }
+        setInterval(updateClock, 1000);
+        updateClock();
+
+        // 1. 初始化 Leaflet 地圖
+        const map = L.map('map').setView([23.7023, 120.4315], 17);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+
+        // 2. 核心完整空間資料庫
+        const buildings = {
+            "ATA": {
+                name: "第一教學大樓", lat: 23.70195, lng: 120.42867, campus: "校本部", maxFloor: 5,
+                floors: {
+                    "1": [{ id: "ATA0101", name: "階梯教室", type: "class" }, { id: "ATA0102", name: "多媒體教室", type: "class" }],
+                    "2": [{ id: "ATA0201", name: "普通教室", type: "class" }, { id: "ATA0202", name: "普通教室", type: "class" }, { id: "ATA0203", name: "語言講練室", type: "lab" }],
+                    "3": [{ id: "ATA0301", name: "普通教室", type: "class" }, { id: "ATA0302", name: "普通教室", type: "class" }, { id: "ATA0303", name: "基礎通識教室", type: "class" }],
+                    "4": [{ id: "ATA0401", name: "多功能微格教室", type: "lab" }, { id: "ATA0402", name: "互動討論教室", type: "class" }],
+                    "5": [{ id: "ATA0501", name: "基礎化學實驗室", type: "lab" }, { id: "ATA0502", name: "普通物理實驗室", type: "lab" }]
+                },
+                details: `<div class='p-1'><b class='text-blue-600 text-sm'>🏫 第一教學大樓 (ATA)</b><hr class='my-1.5 border-slate-200'>基礎學科與通識教學中心<br>• 1F~4F：公用多媒體教室/語言教室<br>• 5F：基礎物理/化學實驗室</div>`
+            },
+            "ATB": {
+                name: "第二教學大樓", lat: 23.70217, lng: 120.42858, campus: "校本部", maxFloor: 5,
+                floors: {
+                    "1": [{ id: "ATB0101", name: "階梯大講堂", type: "class" }, { id: "ATB0102", name: "視聽會議室", type: "class" }],
+                    "2": [{ id: "ATB0201", name: "通識基礎教室", type: "class" }, { id: "ATB0202", name: "普通教室", type: "class" }, { id: "ATB0203", name: "普通教室", type: "class" }],
+                    "3": [{ id: "ATB0301", name: "歷史與文化研討室", type: "class" }, { id: "ATB0302", name: "普通教室", type: "class" }],
+                    "4": [{ id: "ATB0401", name: "音樂藝術美學教室", type: "class" }, { id: "ATB0402", name: "創客跨領域工作坊", type: "lab" }],
+                    "5": [{ id: "ATB0501", name: "遠距同步視聽教學中心", type: "lab" }]
+                },
+                details: `<div class='p-1'><b class='text-blue-600 text-sm'>🏫 第二教學大樓 (ATB)</b><hr class='my-1.5 border-slate-200'>通識學科公共教室大本營<br>• 1F：大型階梯大講堂<br>• 4F：創客工作坊與美學教室</div>`
+            },
+            "ATC": {
+                name: "第三教學大樓", lat: 23.70349, lng: 120.42949, campus: "校本部", maxFloor: 6,
+                floors: {
+                    "1": [{ id: "ATC0101", name: "第一階梯演講廳", type: "class" }, { id: "ATC0102", name: "智慧聯網多功能教室", type: "lab" }],
+                    "2": [{ id: "ATC0201", name: "生物資源技術推廣教室", type: "class" }, { id: "ATC0202", name: "共同普通教室", type: "class" }],
+                    "3": [{ id: "ATC0301", name: "生物產業管理研討室", type: "class" }, { id: "ATC0302", name: "普通教室", type: "class" }],
+                    "4": [{ id: "ATC0401", name: "永續農業特論教室", type: "class" }, { id: "ATC0402", name: "生態環境教學空間", type: "class" }],
+                    "5": [{ id: "ATC0501", name: "智慧農業精準量測實驗室", type: "lab" }],
+                    "6": [{ id: "ATC0601", name: "農業科技系系辦公室", type: "office" }, { id: "ATC0602", name: "專任教授聯合研討室", type: "office" }]
+                },
+                details: `<div class='p-1'><b class='text-blue-600 text-sm'>🏫 第三教學大樓 (ATC)</b><hr class='my-1.5 border-slate-200'>• 6F：農業科技系系辦<br>• 1F~5F：智慧農業實驗室與階梯講堂</div>`
+            },
+            "ATD": {
+                name: "第四教學大樓", lat: 23.70331, lng: 120.43005, campus: "校本部", maxFloor: 4,
+                floors: {
+                    "1": [{ id: "ATD0101", name: "國際會議綜合大禮堂", type: "class" }, { id: "ATD0102", name: "創客基地討論室", type: "class" }],
+                    "2": [{ id: "ATD0201", name: "普通大教室", type: "class" }, { id: "ATD0202", name: "共同學科教室", type: "class" }],
+                    "3": [{ id: "ATD0301", name: "計算機基礎應用教室", type: "lab" }, { id: "ATD0302", name: "智慧多媒體互動教室", type: "lab" }],
+                    "4": [{ id: "ATD0401", name: "創新創業孵化講堂", type: "class" }, { id: "ATD0402", name: "多功能產學協同教室", type: "office" }]
+                },
+                details: `<div class='p-1'><b class='text-blue-600 text-sm'>🏫 第四教學大樓 (ATD)</b><hr class='my-1.5 border-slate-200'>階梯教室與共同教學區<br>• 1F：國際會議綜合大禮堂</div>`
+            },
+            "AIA": {
+                name: "資訊大樓", lat: 23.70167, lng: 120.42874, campus: "校本部", maxFloor: 5,
+                floors: {
+                    "1": [{ id: "AIA0101", name: "微電子封裝基礎實驗室", type: "lab" }, { id: "AIA0102", name: "電子學實驗室", type: "lab" }],
+                    "2": [{ id: "AIA0201", name: "數位邏輯設計硬體教室", type: "lab" }, { id: "AIA0202", name: "嵌入式系統專業教室", type: "lab" }],
+                    "3": [{ id: "AIA0301", name: "電子工程系系辦公室", type: "office" }, { id: "AIA0302", name: "智慧感測元件研究室", type: "lab" }],
+                    "4": [{ id: "AIA0401", name: "通訊工程與高頻量測實驗室", type: "lab" }, { id: "AIA0402", name: "綠能電子研發實驗室", type: "lab" }],
+                    "5": [{ id: "AIA0501", name: "半導體製程模擬計算中心", type: "lab" }]
+                },
+                details: `<div class='p-1'><b class='text-blue-600 text-sm'>🏫 資訊大樓 (AIA)</b><hr class='my-1.5 border-slate-200'>• 3F：電子工程系系辦<br>• 1F~5F：電子系核心專業實驗室</div>`
+            },
+            "AME": {
+                name: "機械工程館", lat: 23.70151, lng: 120.42908, campus: "校本部", maxFloor: 4,
+                floors: {
+                    "1": [{ id: "AME0101", name: "精密機械金工實習工廠", type: "lab" }, { id: "AME0102", name: "材料破壞與力學實驗室", type: "lab" }],
+                    "2": [{ id: "AME0201", name: "材料工程系系辦公室", type: "office" }, { id: "AME0202", name: "掃描式電子顯微鏡(SEM)分析室", type: "lab" }],
+                    "3": [{ id: "AME0301", name: "金屬材料熱處理實驗室", type: "lab" }, { id: "AME0302", name: "X光繞射儀(XRD)光學分析室", type: "lab" }],
+                    "4": [{ id: "AME0401", name: "奈米生醫材料研究室", type: "lab" }, { id: "AME0402", name: "高分子複合材料加工室", type: "lab" }]
+                },
+                details: `<div class='p-1'><b class='text-blue-600 text-sm'>🏫 機械工程館 (AME)</b><hr class='my-1.5 border-slate-200'>• 2F：材料工程系系辦<br>• 1F：精密機械金工實習工廠</div>`
+            },
+            "CMA": { 
+                name: "文理暨管理大樓", lat: 23.70131, lng: 120.43336, campus: "第三校區", maxFloor: 9,
+                floors: {
+                    "1": [{ id: "CMA0101", name: "管理學院階梯視聽大堂", type: "class" }, { id: "CMA0102", name: "跨國商業談判與模擬法庭", type: "class" }],
+                    "2": [{ id: "CMA0201", name: "財務金融系虛擬交易所與證券投資模擬室", type: "lab" }, { id: "CMA0202", name: "金融科技(FinTech)演練研究室", type: "lab" }],
+                    "3": [{ id: "CMA0301", name: "企業管理系ERP企業資源規劃專業教室", type: "lab" }, { id: "CMA0302", name: "商業大數據與市場調查分析室", type: "lab" }],
+                    "4": [{ id: "CMA0401", name: "工業管理系作業研究與精實生產模擬實驗室", type: "lab" }, { id: "CMA0405", name: "資訊管理系專業電腦教室", type: "lab" }],
+                    "5": [{ id: "CMA0501", name: "文理學院院辦公室", type: "office" }, { id: "CMA0505", name: "休閒遊憩系系辦公室", type: "office" }, { id: "CMA0506", name: "生態觀光與遊憩資源規劃工作坊", type: "lab" }],
+                    "6": [{ id: "CMA0601", name: "管理學院院辦公室", type: "office" }, { id: "CMA0614", name: "專業研討暨口試教室", type: "class" }, { id: "CMA0615", name: "個案研究教室", type: "class" }],
+                    "7": [{ id: "CMA0701", name: "企業管理系系辦公室", type: "office" }, { id: "CMA0702", name: "財務金融系系辦公室", type: "office" }, { id: "CMA0703", name: "工業管理系系辦公室", type: "office" }],
+                    "8": [{ id: "CMA0801", name: "應用情境智慧商務研究室", type: "lab" }, { id: "CMA0802", name: "組織行為與人力資源發展研討室", type: "class" }],
+                    "9": [
+                        { id: "CMA0901", name: "資訊管理系系辦公室", type: "office" },
+                        { id: "CMA0906", name: "行動商務實驗室", type: "lab" },
+                        { id: "CMA0913", name: "電子商務與學術研究室", type: "lab" },
+                        { id: "CMA0907", name: "羅亦斯 老師研究室", type: "office" },
+                        { id: "CMA0908", name: "胡念祖 老師研究室", type: "office" },
+                        { id: "CMA0909", name: "吳昌憲 老師研究室", type: "office" },
+                        { id: "CMA0911", name: "陳大正 老師研究室", type: "office" },
+                        { id: "CMA0912", name: "藍友烽 老師研究室", type: "office" },
+                        { id: "CMA0913", name: "林彥昆 老師研究室", type: "office" },
+                        { id: "CMA0914", name: "侯雍聰 老師研究室", type: "office" },
+                        { id: "CMA0915", name: "吳純慧 老師研究室", type: "office" },
+                        { id: "CMA0917", name: "阮炳嵐 老師研究室", type: "office" },
+                        { id: "CMA0918", name: "楊達立 老師研究室", type: "office" },
+                        { id: "CMA0919", name: "郭文宏 老師研究室", type: "office" },
+                        { id: "CMA0920", name: "蕭育如 老師研究室", type: "office" }
+                    ]
+                },
+                details: `<div class='p-1'><b class='text-blue-600 text-sm'>🏛️ 文理暨管理大樓 (CMA)</b><hr class='my-1.5 border-slate-200'>• 9F：資管系辦與教授研究室<br>• 6F/7F：管理學院辦公室與企管/財金/工管系辦<br>• 5F：文理院/休閒系辦</div>` 
+            },
+            "CHB": { 
+                name: "人文大樓", lat: 23.70194, lng: 120.43335, campus: "第三校區", maxFloor: 5,
+                floors: {
+                    "1": [{ id: "CHB0101", name: "遠距教學多媒體演講廳", type: "class" }, { id: "CHB0102", name: "國際會議同步翻譯廳", type: "class" }],
+                    "2": [{ id: "CHB0201", name: "生物科技系系辦公室", type: "office" }, { id: "CHB0202", name: "微生物學與免疫學基礎教學實驗室", type: "lab" }, { id: "CHB0203", name: "植物組織培養與基因工程研究室", type: "lab" }],
+                    "3": [{ id: "CHB0301", name: "應用外語系系辦公室", type: "office" }, { id: "CHB0302", name: "數位語言同步講練多媒體教室", type: "lab" }, { id: "CHB0303", name: "英語口譯與情境模擬實習室", type: "lab" }],
+                    "4": [{ id: "CHB0401", name: "多媒體設計系數位動漫與特效後製工作室", type: "lab" }, { id: "CHB0402", name: "虛擬實境(VR/AR)互動感官體驗實驗室", type: "lab" }],
+                    "5": [{ id: "CHB0501", name: "多媒體設計系系辦公室", type: "office" }, { id: "CHB0502", name: "當代藝術與數位視覺傳達設計工坊", type: "lab" }, { id: "CHB0503", name: "3D數位建模與動畫渲染運算中心", type: "lab" }]
+                },
+                details: `<div class='p-1'><b class='text-blue-600 text-sm'>🏛️ 人文大樓 (CHB)</b><hr class='my-1.5 border-slate-200'>• 5F/4F：多媒體設計系<br>• 3F：應用外語系 / 2F：生物科技系</div>` 
+            },
+            "BGA": { 
+                name: "綜一館", lat: 23.70246, lng: 120.43107, campus: "第二校區", maxFloor: 7,
+                floors: {
+                    "1": [{ id: "BGA0101", name: "精密光電實習工廠", type: "lab" }, { id: "BGA0102", name: "自動化控制基礎教具室", type: "lab" }],
+                    "2": [{ id: "BGA0201", name: "光電工程系系辦公室", type: "office" }, { id: "BGA0202", name: "雷射光學與全像術實驗室", type: "lab" }],
+                    "3": [{ id: "BGA0301", name: "自動化工程系系辦公室", type: "office" }, { id: "BGA0302", name: "可程式邏輯控制器(PLC)教學室", type: "lab" }],
+                    "4": [{ id: "BGA0401", name: "工業機器人整合應用實驗室", type: "lab" }, { id: "BGA0402", name: "智慧感測網路系統研發室", type: "lab" }],
+                    "5": [{ id: "BGA0501", name: "機械設計CAD/CAM專業電腦教室", type: "lab" }, { id: "BGA0502", name: "逆向工程與 3D 列印實作室", type: "lab" }],
+                    "6": [{ id: "BGA0601", name: "機構學與傳動系統設計研究室", type: "lab" }],
+                    "7": [{ id: "BGA0701", name: "機械設計工程系系辦公室", type: "office" }, { id: "BGA0702", name: "機械設計前瞻技術研討室", type: "office" }]
+                },
+                details: `<div class='p-1'><b class='text-blue-600 text-sm'>🏢 綜一館 (BGA)</b><hr class='my-1.5 border-slate-200'>• 7F：機械設計系<br>• 3F：自動化系<br>• 2F：光電系</div>` 
+            },
+            "BEE": { 
+                name: "電機館", lat: 23.70297, lng: 120.43133, campus: "第二校區", maxFloor: 4, 
+                floors: { 
+                    "1": [{ id: "BEE0101", name: "高壓電力與電機機械實習工廠", type: "lab" }, { id: "BEE0102", name: "電力電子與電力系統模擬室", type: "lab" }],
+                    "2": [{ id: "BEE0201", name: "電機工程系系辦公室", type: "office" }, { id: "BEE0202", name: "控制系統與智慧型機器人實驗室", type: "lab" }],
+                    "3": [{ id: "BEE0301", name: "訊號處理與微處理器微課堂", type: "lab" }, { id: "BEE0302", name: "生醫電子與光電感測研究室", type: "lab" }],
+                    "4": [{ id: "BEE0401", name: "有線與無線通訊系統實作教室", type: "lab" }, { id: "BEE0402", name: "電磁相容(EMC)量測檢驗實驗室", type: "lab" }]
+                }, 
+                details: `<div class='p-1'><b class='text-blue-600 text-sm'>🏢 電機館 (BEE)</b><hr class='my-1.5 border-slate-200'>• 2F：電機系系辦</div>` 
+            },
+            "BGC": { 
+                name: "綜三館", lat: 23.70358, lng: 120.43130, campus: "第二校區", maxFloor: 9,
+                floors: {
+                    "1": [{ id: "BGC0101", name: "飛機結構與氣動彈性力學實驗室", type: "lab" }, { id: "BGC0102", name: "航空發動機拆裝實習工廠", type: "lab" }],
+                    "2": [{ id: "BGC0201", name: "航空電子通信與導航系統教學室", type: "lab" }, { id: "BGC0202", name: "無人飛行載具(UAV)設計工坊", type: "lab" }],
+                    "3": [{ id: "BGC0301", name: "機電整合先進控制實驗室", type: "lab" }, { id: "BGC0302", name: "物聯網(IoT)智慧應用開發教室", type: "lab" }],
+                    "4": [{ id: "BGC0401", name: "資訊工程系系辦公室", type: "office" }, { id: "BGC0402", name: "電機資訊學院院辦公室", type: "office" }, { id: "BGC0403", name: "計算機網路與雲端計算實驗室", type: "lab" }],
+                    "5": [{ id: "BGC0501", name: "人工智慧與大數據分析專業電腦教室", type: "lab" }, { id: "BGC0502", name: "軟體工程與密碼學研究室", type: "lab" }],
+                    "6": [{ id: "BGC0601", name: "晶片設計與嵌入式架構實驗室", type: "lab" }],
+                    "7": [{ id: "BGC0701", name: "數位訊號處理(DSP)與影像辨識研究室", type: "lab" }],
+                    "8": [{ id: "BGC0801", name: "前瞻平行運算與分散式系統伺服器機房", type: "lab" }],
+                    "9": [{ id: "BGC0901", name: "飛機工程系系辦公室", type: "office" }, { id: "BGC0902", name: "航空安全與維修管理政策研討室", type: "office" }]
+                },
+                details: `<div class='p-1'><b class='text-blue-600 text-sm'>🏢 綜三館 (BGC)</b><hr class='my-1.5 border-slate-200'>• 9F：飛機系<br>• 4F：資工系 / 電資學院</div>` 
+            },
+            "BGB": { 
+                name: "綜二館", lat: 23.70388, lng: 120.43054, campus: "第二校區", maxFloor: 6, 
+                floors: { 
+                    "1": [{ id: "BGB0101", name: "大型內燃機與油電混合動力實習車間", type: "lab" }, { id: "BGB0102", name: "車輛流體力學風洞實驗室", type: "lab" }],
+                    "2": [{ id: "BGB0201", name: "熱力學與熱傳導精準量測研究室", type: "lab" }, { id: "BGB0202", name: "電腦輔助工程分析(CAE)電腦教室", type: "lab" }],
+                    "3": [{ id: "BGB0301", name: "動力機械精密加工技術室", type: "lab" }, { id: "BGB0302", name: "氣壓與液壓控制訊號實驗室", type: "lab" }],
+                    "4": [{ id: "BGB0401", name: "綠能機電系統整合研究室", type: "lab" }],
+                    "5": [{ id: "BGB0501", name: "動力機械工程系系辦公室", type: "office" }, { id: "BGB0502", name: "製造自動化與震動噪音分析室", type: "lab" }],
+                    "6": [{ id: "BGB0601", name: "工程學院院辦公室", type: "office" }, { id: "BGB0602", name: "工程學院專案跨領域國際會議廳", type: "class" }]
+                }, 
+                details: `<div class='p-1'><b class='text-blue-600 text-sm'>🏢 綜二館 (BGB)</b><hr class='my-1.5 border-slate-200'>• 6F：工程學院<br>• 5F：動機系</div>` 
+            },
+            "CPG": { name: "體育館 (經國館)", lat: 23.70189, lng: 120.43211, campus: "第三校區", maxFloor: 3, floors: {}, details: `<div class='p-1'><b class='text-blue-600 text-sm'>🏟️ 體育館 (CPG)</b><hr class='my-1.5 border-slate-200'>室內大型運動場、體育室</div>` },
+            "ASA": { name: "學生活動中心", lat: 23.70195, lng: 120.43037, campus: "校本部", maxFloor: 4, floors: {}, details: `<div class='p-1'><b class='text-blue-600 text-sm'>🏫 學生活動中心 (ASA)</b><hr class='my-1.5 border-slate-200'>課外活動指導組、郵局、學生社團</div>` }
+        };
+
+        // 3. 25 個固定的真實多邊形數據與幾何中心點
+        const staticParkingData = [
+            {"areaIndex":1,"vehicleType":"汽車","centerCoords":[23.70234,120.43287],"pointsArray":[[23.70229,120.43255],[23.70208,120.43262],[23.70229,120.43306],[23.70246,120.43301],[23.70246,120.43298],[23.70248,120.43298]]},
+            {"areaIndex":2,"vehicleType":"機車","centerCoords":[23.70243,120.43275],"pointsArray":[[23.70257,120.43294],[23.70247,120.43299],[23.70231,120.43255],[23.70237,120.43253]]},
+            {"areaIndex":3,"vehicleType":"機車","centerCoords":[23.70181,120.43358],"pointsArray":[[23.70215,120.43333],[23.70127,120.43378],[23.7013,120.43391],[23.70215,120.43345],[23.70218,120.43344]]},
+            {"areaIndex":4,"vehicleType":"機車","centerCoords":[23.701,120.43392],"pointsArray":[[23.7011,120.43373],[23.7008,120.43392],[23.70092,120.43409],[23.7012,120.43394]]},
+            {"areaIndex":5,"vehicleType":"汽車","centerCoords":[23.70218,120.43317],"pointsArray":[[23.70222,120.43299],[23.70203,120.43309],[23.70216,120.43333],[23.70232,120.43326]]},
+            {"areaIndex":6,"vehicleType":"機車","centerCoords":[23.70199,120.43168],"pointsArray":[[23.70222,120.43211],[23.70215,120.43217],[23.70176,120.43125],[23.70182,120.43121]]},
+            {"areaIndex":7,"vehicleType":"機車","centerCoords":[23.70163,120.43095],"pointsArray":[[23.70179,120.43111],[23.70166,120.43082],[23.70143,120.43092]]},
+            {"areaIndex":8,"vehicleType":"機車","centerCoords":[23.70193,120.4312],"pointsArray":[[23.70211,120.4315],[23.70204,120.43154],[23.70176,120.43089],[23.70183,120.43087]]},
+            {"areaIndex":9,"vehicleType":"汽車","centerCoords":[23.70207,120.43117],"pointsArray":[[23.70224,120.43133],[23.70209,120.43141],[23.7019,120.43099],[23.70206,120.43095]]},
+            {"areaIndex":10,"vehicleType":"機車","centerCoords":[23.70228,120.43138],"pointsArray":[[23.70213,120.43148],[23.7021,120.43143],[23.70243,120.43126],[23.70245,120.43134]]},
+            {"areaIndex":11,"vehicleType":"汽車","centerCoords":[23.70302,120.43162],"pointsArray":[[23.70313,120.4315],[23.70286,120.43163],[23.70292,120.43174],[23.70316,120.43163]]},
+            {"areaIndex":12,"vehicleType":"機車","centerCoords":[23.70277,120.43152],"pointsArray":[[23.7029,120.43172],[23.70284,120.43174],[23.70265,120.43133],[23.7027,120.4313]]},
+            {"areaIndex":13,"vehicleType":"機車","centerCoords":[23.70358,120.43146],"pointsArray":[[23.70375,120.43141],[23.70373,120.43135],[23.7034,120.43152],[23.70343,120.43156]]},
+            {"areaIndex":14,"vehicleType":"機車","centerCoords":[23.70401,120.43116],"pointsArray":[[23.70421,120.43101],[23.70422,120.43109],[23.70382,120.43129],[23.7038,120.43124]]},
+            {"areaIndex":15,"vehicleType":"機車","centerCoords":[23.70423,120.43063],"pointsArray":[[23.70445,120.43088],[23.70432,120.43094],[23.70405,120.43036],[23.70409,120.43033]]},
+            {"areaIndex":16,"vehicleType":"機車","centerCoords":[23.70113,120.42977],"pointsArray":[[23.70153,120.43071],[23.7008,120.42881],[23.70072,120.42883],[23.70148,120.43073]]},
+            {"areaIndex":17,"vehicleType":"機車","centerCoords":[23.702,120.43058],"pointsArray":[[23.70292,120.43041],[23.70152,120.43082],[23.70148,120.43074],[23.7029,120.43033]]},
+            {"areaIndex":18,"vehicleType":"機車","centerCoords":[23.70103,120.42858],"pointsArray":[[23.70066,120.42873],[23.70141,120.4285],[23.70139,120.42842],[23.70065,120.42866]]},
+            {"areaIndex":19,"vehicleType":"機車","centerCoords":[23.70189,120.42828],"pointsArray":[[23.70145,120.42847],[23.70235,120.42818],[23.70232,120.42807],[23.70143,120.428]]},
+            {"areaIndex":20,"vehicleType":"機車","centerCoords":[23.70252,120.42805],"pointsArray":[[23.70237,120.42816],[23.70271,120.42804],[23.70266,120.42794],[23.70234,120.42806]]},
+            {"areaIndex":21,"vehicleType":"機車","centerCoords":[23.70333,120.42906],"pointsArray":[[23.70272,120.42808],[23.70391,120.43005],[23.70394,120.43003],[23.70275,120.42806]]},
+            {"areaIndex":22,"vehicleType":"機車","centerCoords":[23.70346,120.43019],"pointsArray":[[23.70389,120.43007],[23.70307,120.43038],[23.70302,120.43029],[23.70386,120.43003]]},
+            {"areaIndex":23,"vehicleType":"機車","centerCoords":[23.70297,120.42869],"pointsArray":[[23.70315,120.42885],[23.70304,120.42891],[23.70279,120.42852],[23.7029,120.42847]]},
+            {"areaIndex":24,"vehicleType":"汽車","centerCoords":[23.70237,120.43027],"pointsArray":[[23.70244,120.43003],[23.70215,120.43016],[23.70229,120.43049],[23.70259,120.43039]]},
+            {"areaIndex":25,"vehicleType":"汽車","centerCoords":[23.7026,120.42835],"pointsArray":[[23.70286,120.42841],[23.70267,120.4281],[23.70235,120.42827],[23.70254,120.4286]]}
+        ];
+
+        // 4. 初始自動繪製 25 區常駐停車範圍圖層
+        function drawStaticLots() {
+            staticParkingData.forEach(item => {
+                const color = item.vehicleType === '汽車' ? '#10b981' : '#f97316';
+                L.polygon(item.pointsArray, {
+                    color: color, fillColor: color, fillOpacity: 0.25, weight: 1.5
+                }).addTo(map).bindPopup(`<b>🅿️ 停車格位場域 #${item.areaIndex}</b><br>載具限制：${item.vehicleType}`);
+            });
+        }
+
+        // 5. 渲染大樓地圖標籤
+        const bMarkers = {};
+        for (let code in buildings) {
+            const b = buildings[code];
+            const marker = L.marker([b.lat, b.lng], {
+                draggable: false,
+                icon: L.divIcon({
+                    className: 'custom-tag-node',
+                    html: `<div class="bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold px-2.5 py-1 rounded shadow-md border border-white/80 text-center whitespace-nowrap cursor-pointer transition active:scale-95">${code}</div>`,
+                    iconSize: [44, 22]
+                })
+            }).addTo(map);
+            marker.bindPopup(b.details);
+            bMarkers[code] = marker;
+        }
+
+        // 交通工具切換
+        let currentVehicle = "汽車";
+        function selectVehicle(type) {
+            currentVehicle = type;
+            document.getElementById('btnAuto').className = type === "汽車" ? "py-3.5 px-4 rounded-xl border-2 border-blue-600 bg-blue-50/70 font-extrabold text-base text-blue-900 transition cursor-pointer shadow-sm" : "py-3.5 px-4 rounded-xl border border-slate-200 bg-white font-bold text-base text-slate-500 transition cursor-pointer shadow-sm hover:border-slate-300";
+            document.getElementById('btnMoto').className = type === "機車" ? "py-3.5 px-4 rounded-xl border-2 border-blue-600 bg-blue-50/70 font-extrabold text-base text-blue-900 transition cursor-pointer shadow-sm" : "py-3.5 px-4 rounded-xl border border-slate-200 bg-white font-bold text-base text-slate-500 transition cursor-pointer shadow-sm hover:border-slate-300";
+        }
+
+        // GPS 自身定位功能
+        let userMarker = null;
+        function locateUser() {
+            if (!navigator.geolocation) {
+                alert("⚠️ 您的瀏覽器不支援 GPS 定位功能。");
+                return;
+            }
+            navigator.geolocation.getCurrentPosition(
+                (position) => {
+                    const uLat = position.coords.latitude;
+                    const uLng = position.coords.longitude;
+                    if (userMarker) map.removeLayer(userMarker);
+                    userMarker = L.marker([uLat, uLng], {
+                        icon: L.divIcon({ className: 'user-location-pulse', iconSize: [16, 16] })
+                    }).addTo(map).bindPopup("<b>📍 你目前的位置</b>").openPopup();
+
+                    if (routePolyline) {
+                        const bounds = routePolyline.getBounds();
+                        bounds.extend([uLat, uLng]);
+                        map.fitBounds(bounds, { padding: [90, 90] });
+                    } else {
+                        map.setView([uLat, uLng], 17);
+                    }
+                },
+                (error) => {
+                    alert("⚠️ 無法獲取定位。請檢查手機/電腦是否已開啟 GPS 且授權網頁定位權限。");
+                },
+                { enableHighAccuracy: true, timeout: 5000 }
+            );
+        }
+
+        // 6. 搜尋與智慧導航最短距離匹配引擎
+        let routePolyline = null;
+        let parkSpotMarker = null;
+        let activeBuildingData = null;
+
+        function navigate() {
+            const query = document.getElementById('roomInput').value.trim();
+            if (!query) {
+                alert("⚠️ 請先輸入要搜尋的地點！");
+                return;
+            }
+
+            let targetBuildingCode = null;
+            let displayRoomTitle = "";
+            let targetFloor = 1;
+
+            const codeRoomMatch = query.toUpperCase().match(/^([A-Z]{3})(\d{3,4})$/);
+            
+            if (codeRoomMatch && buildings[codeRoomMatch[1]]) {
+                targetBuildingCode = codeRoomMatch[1];
+                const roomNumStr = codeRoomMatch[2];
+                targetFloor = roomNumStr.length === 4 ? parseInt(roomNumStr.substring(0, 2), 10) : parseInt(roomNumStr.charAt(0), 10);
+                
+                const b = buildings[targetBuildingCode];
+                const floorRooms = b.floors[targetFloor.toString()] || [];
+                
+                const foundRoom = floorRooms.find(r => r.id === query.toUpperCase() || parseInt(r.id.replace(/[^0-9]/g, ''), 10) === parseInt(roomNumStr, 10));
+                if (foundRoom) {
+                    displayRoomTitle = `${foundRoom.id} [${foundRoom.name}]`;
+                } else {
+                    displayRoomTitle = `${query.toUpperCase()} 空間`;
+                }
+            } 
+            else {
+                // 關鍵字模糊搜尋
+                for (let code in buildings) {
+                    const b = buildings[code];
+                    for (let f in b.floors) {
+                        const matchRoom = b.floors[f].find(r => r.name.includes(query) || r.id.includes(query.toUpperCase()));
+                        if (matchRoom) {
+                            targetBuildingCode = code;
+                            targetFloor = parseInt(f, 10);
+                            displayRoomTitle = `${matchRoom.id} — ${matchRoom.name}`;
+                            break;
+                        }
+                    }
+                    if (targetBuildingCode) break;
+                }
+
+                if (!targetBuildingCode) {
+                    for (let code in buildings) {
+                        const b = buildings[code];
+                        if (b.name.includes(query) || code === query.toUpperCase()) {
+                            targetBuildingCode = code;
+                            displayRoomTitle = `主要大樓核心範圍內`;
+                            targetFloor = 1;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (!targetBuildingCode) {
+                alert(`⚠️ 在校園資料庫中找不到與「${query}」有關的地點。\n請輸入大樓代碼與教室編號（如：CMA0901）或科系、老師姓名關鍵字。`);
+                return;
+            }
+
+            const b = buildings[targetBuildingCode];
+            activeBuildingData = b;
+
+            if (routePolyline) { map.removeLayer(routePolyline); }
+            if (parkSpotMarker) { map.removeLayer(parkSpotMarker); }
+
+            // 尋找直線距離最近的已框選固定停車場幾何中心點
+            const matchedLots = staticParkingData.filter(l => l.vehicleType === currentVehicle);
+            let startCenter = [23.7023, 120.4315];
+            let parkLabel = `校園公用停車區域`;
+            let parkDesc = `未在周邊比對到特定的${currentVehicle}格子。`;
+
+            if (matchedLots.length > 0) {
+                let closestLot = matchedLots[0];
+                let minDistance = 999999;
+
+                matchedLots.forEach(lot => {
+                    let d = getDistance(lot.centerCoords[0], lot.centerCoords[1], b.lat, b.lng);
+                    if (d < minDistance) { minDistance = d; closestLot = lot; }
+                });
+
+                startCenter = closestLot.centerCoords;
+                parkLabel = `【${currentVehicle}場域 #${closestLot.areaIndex}】`;
+                parkDesc = `此場域幾何中心與目標建築直線距離最近，為目前推薦泊車起點。`;
+            }
+
+            // 繪製車場中心到大樓的虛線導航
+            routePolyline = L.polyline([startCenter, [b.lat, b.lng]], {
+                color: '#10b981', weight: 6, dashArray: '10, 10', opacity: 0.95
+            }).addTo(map);
+
+            parkSpotMarker = L.circleMarker(startCenter, {
+                radius: 10, fillColor: '#ea580c', color: '#fff', weight: 3, fillOpacity: 0.95
+            }).addTo(map).bindPopup(`<b>🅿️ 智慧導航推薦出發車場：${parkLabel}</b>`);
+
+            const bounds = routePolyline.getBounds();
+            if (userMarker) { bounds.extend(userMarker.getLatLng()); }
+            map.fitBounds(bounds, { padding: [90, 90] });
+            bMarkers[targetBuildingCode].openPopup();
+
+            // 報告資訊面板渲染
+            document.getElementById('resultCard').classList.remove('hidden');
+            document.getElementById('badgeCampus').innerText = b.campus;
+            document.getElementById('resTarget').innerHTML = `<span class="text-white font-bold text-lg">${b.name}</span> <span class="text-blue-400 font-mono text-sm ml-1">[${targetBuildingCode}]</span><br><span class="text-amber-400 text-sm font-bold mt-1.5 block">🎯 目標位置：${displayRoomTitle}</span>`;
+            document.getElementById('resParking').innerText = parkLabel;
+            document.getElementById('resParkingDesc').innerText = parkDesc;
+            
+            const meters = getDistance(startCenter[0], startCenter[1], b.lat, b.lng);
+            document.getElementById('resDistance').innerText = `${Math.round(meters)} 公尺`;
+            document.getElementById('resTime').innerText = `約 ${Math.ceil(meters / 65)} 分鐘`;
+
+            // 生成立體樓層控制按鈕
+            generateFloorTabs(b.maxFloor, targetFloor);
+        }
+
+        // 樓層標籤頁產生與切換
+        function generateFloorTabs(maxFloor, selectedFloor) {
+            const container = document.getElementById('floorTabContainer');
+            container.innerHTML = "";
+
+            if (maxFloor === 0 || !maxFloor) maxFloor = 1;
+
+            for (let f = 1; f <= maxFloor; f++) {
+                const btn = document.createElement('button');
+                btn.type = 'button'; btn.innerText = `${f}F`; btn.id = `floorBtn_${f}`;
+                
+                if (f === selectedFloor) {
+                    btn.className = "bg-blue-600 text-white font-black text-xs px-2.5 py-1.5 rounded-md border border-blue-400 shadow-sm transition cursor-pointer min-w-[36px] text-center";
+                } else {
+                    btn.className = "bg-slate-950/80 text-slate-400 hover:text-slate-200 font-bold text-xs px-2.5 py-1.5 rounded-md border border-slate-800 transition cursor-pointer min-w-[36px] text-center";
+                }
+
+                btn.onclick = () => switchFloorRooms(f);
+                container.appendChild(btn);
+            }
+            switchFloorRooms(selectedFloor);
+        }
+
+        // 當前樓層空間教室清單切換核心
+        function switchFloorRooms(floorNum) {
+            if (!activeBuildingData) return;
+            document.getElementById('txtCurrentFloor').innerText = `${floorNum} 樓`;
+            
+            for (let f = 1; f <= activeBuildingData.maxFloor; f++) {
+                const btn = document.getElementById(`floorBtn_${f}`);
+                if (btn) {
+                    btn.className = f === floorNum 
+                        ? "bg-blue-600 text-white font-black text-xs px-2.5 py-1.5 rounded-md border border-blue-400 shadow-sm transition cursor-pointer min-w-[36px] text-center"
+                        : "bg-slate-950/80 text-slate-400 hover:text-slate-200 font-bold text-xs px-2.5 py-1.5 rounded-md border border-slate-800 transition cursor-pointer min-w-[36px] text-center";
+                }
+            }
+
+            const roomListContainer = document.getElementById('resFloorRooms');
+            roomListContainer.innerHTML = "";
+
+            const rooms = activeBuildingData.floors[floorNum.toString()] || [];
+
+            if (rooms.length === 0) {
+                roomListContainer.innerHTML = `<div class="text-slate-500 text-[11px] py-2.5 text-center bg-slate-950/20 rounded-xl border border-slate-900">ℹ️ 該樓層目前無登錄之行政單位或特殊專業教室</div>`;
+                return;
+            }
+
+            rooms.forEach(room => {
+                const card = document.createElement('div');
+                let typeIcon = "🚪"; let typeLabel = "普通常規教室"; let borderStyle = "border-slate-800 bg-slate-950/40";
+                
+                if (room.type === "office") { typeIcon = "💼"; typeLabel = "行政與系所辦公室"; borderStyle = "border-blue-900/40 bg-blue-950/20"; }
+                else if (room.type === "lab") { typeIcon = "🔬"; typeLabel = "專業研發與教學實驗室"; borderStyle = "border-purple-900/40 bg-purple-950/20"; }
+                else if (room.type === "class") { typeIcon = "🏛️"; typeLabel = "大型公共/演講階梯教室"; borderStyle = "border-emerald-900/40 bg-emerald-950/20"; }
+
+                card.className = `flex justify-between items-center p-3 rounded-xl border ${borderStyle}`;
+                card.innerHTML = `
+                    <div class="flex flex-col gap-0.5">
+                        <div class="flex items-center gap-2">
+                            <span class="font-mono text-xs font-black text-blue-400 tracking-wide">${room.id}</span>
+                            <span class="text-white text-xs font-bold">${room.name}</span>
+                        </div>
+                        <span class="text-[10px] text-slate-500 font-medium">${typeIcon} ${typeLabel}</span>
+                    </div>
+                `;
+                roomListContainer.appendChild(card);
+            });
+        }
+
+        function getDistance(lat1, lon1, lat2, lon2) {
+            const R = 6371000;
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                      Math.sin(dLon / 2) * Math.sin(dLon / 2);
+            return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        }
+
+        // 初始化時自動載入 25 個已定案的停車場多邊形範圍
+        window.onload = drawStaticLots;
+    </script>
+</body>
+</html>
